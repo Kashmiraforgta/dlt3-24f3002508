@@ -1,0 +1,75 @@
+{
+  "selected_name": "Ensemble (2 ResNets + DeepLab 3 : 3 : 2)",
+  "selected_score": 0.6969845924646683,
+  "models": [
+    {
+      "name": "ResNet34-HR",
+      "weight": 3.0,
+      "input_size": [
+        192,
+        1216
+      ],
+      "checkpoint": "model_0_ResNet34-HR.pth"
+    },
+    {
+      "name": "ResNet34-HR (seed 2)",
+      "weight": 3.0,
+      "input_size": [
+        192,
+        1216
+      ],
+      "checkpoint": "model_1_ResNet34-HR_seed_2.pth"
+    },
+    {
+      "name": "DeepLabV3-R50",
+      "weight": 2.0,
+      "input_size": [
+        128,
+        800
+      ],
+      "checkpoint": "model_2_DeepLabV3-R50.pth"
+    }
+  ],
+  "classes": [
+    "defect_a",
+    "defect_b",
+    "defect_c",
+    "defect_d"
+  ],
+  "post_processing": {
+    "defect_a": {
+      "thr": 0.5,
+      "min_area": 100,
+      "gate": 0.8,
+      "cls_gate": 0.0,
+      "class_score": 0.6088,
+      "fg_dice": 0.4921
+    },
+    "defect_b": {
+      "thr": 0.25,
+      "min_area": 100,
+      "gate": 0.5,
+      "cls_gate": 0.0,
+      "class_score": 0.6617,
+      "fg_dice": 0.5514
+    },
+    "defect_c": {
+      "thr": 0.45,
+      "min_area": 0,
+      "gate": 0.0,
+      "cls_gate": 0.3,
+      "class_score": 0.7001,
+      "fg_dice": 0.6466
+    },
+    "defect_d": {
+      "thr": 0.55,
+      "min_area": 0,
+      "gate": 0.7,
+      "cls_gate": 0.3,
+      "class_score": 0.8172,
+      "fg_dice": 0.7646
+    }
+  },
+  "image_height": 128,
+  "image_width": 800
+}
