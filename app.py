@@ -21,40 +21,74 @@ COLORS = [
     (59, 130, 246),
     (250, 204, 21),
 ]
+MODEL_CHOICES = {
+    "Ensemble": {
+        "models": None,
+        "description": "Combines both model families for the most robust prediction.",
+    },
+    "ResNet34-HR": {
+        "models": ("ResNet34-HR", "ResNet34-HR (seed 2)"),
+        "description": "Uses the two trained ResNet34-HR checkpoints together.",
+    },
+    "DeepLabV3-R50": {
+        "models": ("DeepLabV3-R50",),
+        "description": "Runs the DeepLabV3 model on its own.",
+    },
+}
 IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 IMAGENET_STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
 st.set_page_config(page_title="SurfaceGuard AI", page_icon="🔎", layout="wide")
-st.title("SurfaceGuard AI")
-st.write("Upload an industrial surface image to view predicted defect masks.")
+st.markdown(
+    """
+    <style>
+      .block-container {padding-top: 2rem; padding-bottom: 3rem; max-width: 1280px;}
+      [data-testid="stSidebar"] {border-right: 1px solid rgba(128,128,128,.18);}
+      .hero-card {
+        padding: 1.45rem 1.7rem; border-radius: 18px; margin-bottom: 1.25rem;
+        background: linear-gradient(120deg, rgba(37,99,235,.16), rgba(14,165,233,.08));
+        border: 1px solid rgba(59,130,246,.22);
+      }
+      .hero-card h1 {margin: 0 0 .35rem 0; font-size: 2.1rem;}
+      .hero-card p {margin: 0; opacity: .82; font-size: 1.02rem;}
+      .choice-card {
+        padding: 1rem 1.1rem; min-height: 112px; border-radius: 14px;
+        background: rgba(128,128,128,.07); border: 1px solid rgba(128,128,128,.16);
+      }
+      .choice-card strong {font-size: 1.05rem;}
+      .choice-card p {margin: .45rem 0 0; opacity: .78; font-size: .92rem;}
+      div[data-testid="stMetric"] {background: rgba(128,128,128,.06); padding: .8rem 1rem; border-radius: 12px;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 @st.cache_data
 def read_config():
     if not CONFIG_PATH.exists():
         raise FileNotFoundError(f"Missing model config: {CONFIG_PATH}")
-
     with CONFIG_PATH.open("r", encoding="utf-8") as f:
         return json.load(f)
 
 
-@st.cache_resource(show_spinner="Loading the selected segmentation models…")
-def load_pipeline():
+@st.cache_resource(show_spinner="Loading model weights…")
+def load_pipeline(model_names: tuple[str, ...]):
     config = read_config()
+    selected = [item for item in config["models"] if item["name"] in model_names]
+    if not selected:
+        raise ValueError(f"No configured checkpoints found for: {model_names}")
 
-    classes = config["classes"]
     loaded = []
-    for item in config["models"]:
+    for item in selected:
         checkpoint_path = ARTIFACT_DIR / item["checkpoint"]
         if not checkpoint_path.exists():
             raise FileNotFoundError(f"Missing checkpoint: {checkpoint_path.name}")
-
-        model = build_model(item["name"], num_classes=len(classes))
+        model = build_model(item["name"], num_classes=len(config["classes"]))
         state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         model.load_state_dict(state, strict=True)
         model.eval()
         loaded.append((model, item))
-
     return config, loaded
 
 
@@ -110,18 +144,14 @@ def predict_model(model, gray: torch.Tensor, size: tuple[int, int]):
     return probabilities, presence_probabilities
 
 
-def run_ensemble(gray: torch.Tensor, loaded_models):
+def run_pipeline(gray: torch.Tensor, loaded_models):
     total = None
     presence_outputs = []
     total_weight = 0.0
 
     with torch.inference_mode():
         for model, item in loaded_models:
-            probs, presence = predict_model(
-                model,
-                gray,
-                tuple(item["input_size"]),
-            )
+            probs, presence = predict_model(model, gray, tuple(item["input_size"]))
             weight = float(item["weight"])
             weighted = probs * weight
             total = weighted if total is None else total + weighted
@@ -143,13 +173,10 @@ def post_process(probabilities: torch.Tensor, config: dict, presence):
         mask = class_probs > float(settings["thr"])
         keep = mask.flatten(1).sum(1) >= int(settings["min_area"])
         keep = keep & (class_probs.flatten(1).amax(1) >= float(settings["gate"]))
-
         class_gate = float(settings.get("cls_gate", 0.0))
         if class_gate > 0 and presence is not None:
             keep = keep & (presence[:, index] >= class_gate)
-
         masks.append(mask & keep.view(-1, 1, 1))
-
     return torch.stack(masks, dim=1)[0].cpu().numpy().astype(np.uint8)
 
 
@@ -166,68 +193,118 @@ def make_overlay(gray: Image.Image, masks: np.ndarray) -> np.ndarray:
     if np.any(active):
         blended_color = color_sum[active] / count[active, None]
         base[active] = 0.45 * base[active] + 0.55 * blended_color
-
     return np.clip(base, 0, 255).astype(np.uint8)
 
 
-with st.sidebar:
-    st.header("Analyze an image")
-    uploaded = st.file_uploader(
-        "Choose a surface image",
-        type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
-    )
-    st.caption("The model converts the image to grayscale and resizes it to 128 × 800 pixels.")
 
-if uploaded is not None:
+
+
+def _image_bytes(image: Image.Image) -> bytes:
+    from io import BytesIO
+
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+with st.sidebar:
+    st.header("Analysis setup")
+    selected_mode = st.selectbox("Choose a model", list(MODEL_CHOICES), index=0)
+    st.caption(MODEL_CHOICES[selected_mode]["description"])
+    uploaded = st.file_uploader(
+        "Upload a surface image",
+        type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
+        help="Supported formats: PNG, JPG, BMP, and TIFF.",
+    )
+    st.caption("Images are converted to grayscale and resized to 128 × 800 pixels.")
+    st.divider()
+    st.caption("Defect masks are predicted independently for each class.")
+
+st.markdown(
+    """
+    <div class="hero-card">
+      <h1>SurfaceGuard AI</h1>
+      <p>Inspect a surface image and highlight predicted defects with pixel-level masks.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+choice_cols = st.columns(3)
+choice_cards = [
+    ("Ensemble", "Recommended", "Combines both model families for a robust prediction."),
+    ("ResNet34-HR", "Two checkpoints", "Compare predictions from the ResNet model family."),
+    ("DeepLabV3-R50", "Single model", "Run the DeepLab model independently."),
+]
+for col, (name, badge, description) in zip(choice_cols, choice_cards):
+    with col:
+        st.markdown(
+            f'<div class="choice-card"><strong>{name}</strong> · {badge}<p>{description}</p></div>',
+            unsafe_allow_html=True,
+        )
+
+if uploaded is None:
+    st.info("Choose a model in the sidebar, then upload an image to begin.")
+else:
     try:
         source_image = Image.open(uploaded)
-        config, loaded_models = load_pipeline()
+        selection = MODEL_CHOICES[selected_mode]
+        config = read_config()
+        model_names = selection["models"] or tuple(item["name"] for item in config["models"])
+        config, loaded_models = load_pipeline(tuple(model_names))
         image_tensor, gray_image = prepare_image(
             source_image,
             int(config["image_height"]),
             int(config["image_width"]),
         )
 
-        with st.spinner("Analyzing the image with the selected ensemble…"):
-            probabilities, presence = run_ensemble(image_tensor, loaded_models)
+        with st.spinner(f"Analyzing with {selected_mode}…"):
+            probabilities, presence = run_pipeline(image_tensor, loaded_models)
             masks = post_process(probabilities, config, presence)
 
-        st.caption(
-            f"Selected pipeline: {config['selected_name']} · "
-            f"Validation score: {float(config['selected_score']):.3f}"
-        )
+        st.subheader("Analysis results")
+        total_pixels = int(masks.sum())
+        metric_cols = st.columns(3)
+        metric_cols[0].metric("Model", selected_mode)
+        metric_cols[1].metric("Defect types found", int(masks.any(axis=(1, 2)).sum()))
+        metric_cols[2].metric("Predicted defect pixels", f"{total_pixels:,}")
+        if selected_mode == "Ensemble":
+            st.caption(f"Ensemble validation score: {float(config['selected_score']):.3f}")
 
-        original_col, overlay_col = st.columns(2)
-        with original_col:
-            st.subheader("Input image")
+        input_col, output_col = st.columns([1, 1.2], gap="large")
+        with input_col:
+            st.markdown("#### Input")
             st.image(gray_image, use_container_width=True)
-        with overlay_col:
-            st.subheader("Predicted defects")
-            st.image(make_overlay(gray_image, masks), use_container_width=True)
+        with output_col:
+            st.markdown("#### Prediction overlay")
+            overlay = make_overlay(gray_image, masks)
+            st.image(overlay, use_container_width=True)
+            st.download_button(
+                "Download overlay",
+                data=_image_bytes(Image.fromarray(overlay)),
+                file_name="surfaceguard_overlay.png",
+                mime="image/png",
+                use_container_width=True,
+            )
 
-        st.subheader("Masks by defect type")
+        st.markdown("#### Defect masks")
         mask_columns = st.columns(len(config["classes"]))
         for index, class_name in enumerate(config["classes"]):
             mask = masks[index] * 255
             pixel_count = int(masks[index].sum())
             with mask_columns[index]:
-                st.markdown(f"**{class_name}**")
+                st.markdown(f"**{class_name.replace('_', ' ').title()}**")
                 st.image(mask, clamp=True, use_container_width=True)
-                st.caption(f"{pixel_count:,} predicted pixels")
+                st.caption(f"{pixel_count:,} pixels")
 
         if not masks.any():
-            st.info("No defects passed the selected thresholds for this image.")
+            st.success("No defects passed the selected thresholds for this image.")
 
     except Exception as exc:
         st.error(f"Could not run inference: {exc}")
-else:
-    st.info("Upload an image to run the selected model ensemble.")
 
-with st.expander("Model details"):
-    if CONFIG_PATH.exists():
-        app_config = read_config()
-        st.write("Selected pipeline:", app_config["selected_name"])
-        st.write("Classes:", ", ".join(app_config["classes"]))
-    else:
-        st.write("Model artifacts are not present.")
-    st.write("The app uses the notebook's grayscale preprocessing, test-time flips, ensemble weights, and tuned post-processing thresholds.")
+with st.expander("Model and preprocessing details"):
+    app_config = read_config()
+    st.write("Selected pipeline:", selected_mode)
+    st.write("Classes:", ", ".join(app_config["classes"]))
+    st.write("Preprocessing: grayscale conversion, resize to 128 × 800, ImageNet normalization, and four-way flip averaging.")
