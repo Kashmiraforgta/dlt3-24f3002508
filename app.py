@@ -197,8 +197,6 @@ def make_overlay(gray: Image.Image, masks: np.ndarray) -> np.ndarray:
 
 
 
-
-
 def _image_bytes(image: Image.Image) -> bytes:
     from io import BytesIO
 
@@ -211,14 +209,8 @@ with st.sidebar:
     st.header("Analysis setup")
     selected_mode = st.selectbox("Choose a model", list(MODEL_CHOICES), index=0)
     st.caption(MODEL_CHOICES[selected_mode]["description"])
-    uploaded = st.file_uploader(
-        "Upload a surface image",
-        type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
-        help="Supported formats: PNG, JPG, BMP, and TIFF.",
-    )
-    st.caption("Images are converted to grayscale and resized to 128 × 800 pixels.")
     st.divider()
-    st.caption("Defect masks are predicted independently for each class.")
+    st.caption("Choose a model here, then upload an image on the main screen.")
 
 st.markdown(
     """
@@ -228,6 +220,15 @@ st.markdown(
     </div>
     """,
     unsafe_allow_html=True,
+)
+
+st.subheader("Upload a surface image")
+st.caption("Choose a PNG, JPG, BMP, or TIFF image. It will be converted to grayscale and resized to 128 × 800 pixels for analysis.")
+uploaded = st.file_uploader(
+    "Drag an image here or browse files",
+    type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
+    help="Supported formats: PNG, JPG, BMP, and TIFF.",
+    key="surface_image_upload",
 )
 
 choice_cols = st.columns(3)
@@ -244,7 +245,7 @@ for col, (name, badge, description) in zip(choice_cols, choice_cards):
         )
 
 if uploaded is None:
-    st.info("Choose a model in the sidebar, then upload an image to begin.")
+    st.info("Your selected model is ready. Upload an image above to begin the inspection.")
 else:
     try:
         source_image = Image.open(uploaded)
@@ -307,4 +308,4 @@ with st.expander("Model and preprocessing details"):
     app_config = read_config()
     st.write("Selected pipeline:", selected_mode)
     st.write("Classes:", ", ".join(app_config["classes"]))
-    st.write("Preprocessing: grayscale conversion, resize to 128 × 800, ImageNet normalization, and four-way flip averaging.")
+        st.write("Preprocessing: grayscale conversion, resize to 128 × 800, ImageNet normalization, and four-way flip averaging.")
