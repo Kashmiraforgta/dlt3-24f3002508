@@ -308,4 +308,4 @@ with st.expander("Model and preprocessing details"):
     app_config = read_config()
     st.write("Selected pipeline:", selected_mode)
     st.write("Classes:", ", ".join(app_config["classes"]))
-        st.write("Preprocessing: grayscale conversion, resize to 128 × 800, ImageNet normalization, and four-way flip averaging.")
+    st.write("Preprocessing: grayscale conversion, resize to 128 × 800, ImageNet normalization, and four-way flip averaging.")
